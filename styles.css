@@ -659,3 +659,5 @@ button:focus-visible{outline-color:var(--theme-accent)}
 .audio-card .media-actions{top:-32px}
 
 .audio-card:not(.audio-playing) .audio-wave{display:none}
+
+.canvas-create-row{display:flex;gap:8px;margin:8px 0}.canvas-create-row input{flex:1;min-width:0;padding:8px;border:1px solid var(--theme-border);border-radius:7px;background:var(--theme-panel);color:var(--theme-panelText)}.canvas-create-row button{padding:8px 12px;border:1px solid var(--theme-border);border-radius:7px;background:var(--theme-accent);color:var(--theme-accentInk)}

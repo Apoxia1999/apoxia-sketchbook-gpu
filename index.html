@@ -60,6 +60,15 @@
     <div class="canvas-counts"><span id="count">0 referencias</span><span id="strokeCount">0 trazos</span></div>
     <label class="settings-row">Idioma <select id="languageChoice" aria-label="Idioma"><option value="es">Español</option><option value="en">English</option></select></label>
     <div class="settings-divider"></div>
+    <section id="canvasChooser" hidden>
+      <h2>Canvases</h2>
+      <label class="settings-row">Canvas <select id="canvasChoice" aria-label="Canvas activo"></select></label>
+      <form id="newCanvasForm" class="canvas-create-row">
+        <input id="newCanvasName" aria-label="Nombre del nuevo canvas" placeholder="Nombre del nuevo canvas" maxlength="80" required>
+        <button type="submit">Crear</button>
+      </form>
+      <div class="settings-divider"></div>
+    </section>
     <h2>Scribe</h2>
     <div id="scribeFontChoice" class="background-choices" role="group" aria-label="Fuente de Scribe">
       <button type="button" data-scribe-font="google-sans" aria-pressed="false">Sans</button>
@@ -119,7 +128,7 @@
       </dl></details>
       <details class="shortcut-group"><summary>Herramientas y selección</summary><dl>
         <div><dt><kbd>Shift + dibujar</kbd></dt><dd>Crear una línea recta desde el inicio del trazo hasta el cursor.</dd></div>
-        <div><dt><kbd>R</kbd></dt><dd>Rectángulo redondeado: arrastrar para crear; Shift mantiene la proporción. Esc cancela. Después, arrastrar el borde para mover.</dd></div>
+        <div><dt><kbd>R</kbd></dt><dd>Rectángulo redondeado: arrastrar para crear; Ctrl crea un hexágono; Shift mantiene la proporción. Esc cancela. Después, arrastrar el borde para mover.</dd></div>
         <div><dt><kbd>E</kbd></dt><dd>Dibujar; ajustar el grosor en la barra lateral.</dd></div>
         <div><dt><kbd>D</kbd></dt><dd>Goma; ajustar su radio en la barra lateral.</dd></div>
         <div><dt><kbd>W</kbd></dt><dd>Magic Laser: trazar sobre los elementos para seleccionarlos, incluidos dibujos. Arrastrar la selección para moverla.</dd></div>
@@ -132,8 +141,8 @@
         <div><dt><kbd>Ctrl + arrastrar</kbd></dt><dd>Duplicar fotos, textos, formas o dibujos seleccionados y mover las copias.</dd></div>
         <div><dt><kbd>Ctrl+C</kbd></dt><dd>Copiar el objeto bajo el cursor o la selección. Notas, Scribe e imágenes también se copian al portapapeles del sistema.</dd></div>
         <div><dt><kbd>Ctrl+V</kbd></dt><dd>Pegar objetos centrados en el cursor. Si el portapapeles contiene una imagen externa, importarla como al añadir un archivo.</dd></div>
-        <div><dt><kbd>X</kbd></dt><dd>Borrar el elemento de encima bajo el cursor, incluidas las flechas. Si es un acceso a un archivo, primero quitar el vínculo; otra X borra el elemento.</dd></div>
-        <div><dt><kbd>Supr / Retroceso</kbd></dt><dd>Borrar la selección; también el texto Scribe seleccionado.</dd></div>
+        <div><dt><kbd>X</kbd> / <kbd>Supr</kbd></dt><dd>Borrar el elemento de encima bajo el cursor, incluidas las flechas. Si es un acceso a un archivo, primero quitar el vínculo; otra pulsación lo borra.</dd></div>
+        <div><dt><kbd>Supr / Retroceso</kbd></dt><dd>Borrar la selección; también el texto Scribe seleccionado. Sin selección, Supr borra el elemento bajo el cursor.</dd></div>
         <div><dt><kbd>L / Q</kbd></dt><dd>Bloquear o desbloquear el objeto bajo el cursor; si no hay uno, usar la selección.</dd></div>
         <div><dt><kbd>Ctrl+Z</kbd></dt><dd>Deshacer.</dd></div>
         <div><dt><kbd>Ctrl+Y / Ctrl+Shift+Z</kbd></dt><dd>Rehacer.</dd></div>

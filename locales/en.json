@@ -511,5 +511,12 @@
   "El vídeo de Pinterest supera 256 MB": "The Pinterest video exceeds 256 MB",
   "Pinterest no permite descargar el vídeo de este pin": "Pinterest does not allow downloading this pin’s video",
   "La descarga de Pinterest ha tardado demasiado": "The Pinterest download timed out",
-  "No se pudo conectar con Pinterest": "Could not connect to Pinterest"
+  "No se pudo conectar con Pinterest": "Could not connect to Pinterest",
+  "Canvases": "Canvases",
+  "Canvas activo": "Active canvas",
+  "Nombre del nuevo canvas": "New canvas name",
+  "Crear": "Create",
+  "Escribe un nombre de hasta 80 caracteres": "Enter a name of up to 80 characters",
+  "Canvas no disponible": "Canvas unavailable",
+  "Espera a que termine el guardado": "Wait for saving to finish"
 }

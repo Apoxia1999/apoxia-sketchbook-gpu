@@ -772,6 +772,7 @@ let inversePinnedTargets = null;
 const screenFrozen = new Map();
 let lastSelectedItem = null;
 let spaceHeld = false;
+let spaceUsedForAction = false;
 let spatialAudio = null;
 let spatialAudioContext = null;
 let spatialAudioFrame = 0;
@@ -1694,20 +1695,33 @@ window.addEventListener('blur',()=>{cropAltHeld=false;if(gesture?.type==='crop')
 
 function updateShapeGesture(event){
  const g=gesture;if(g?.type!=='shape')return;
+ g.lastScreen={x:event.clientX,y:event.clientY};
+ g.shape=mode==='rectangle'&&event.ctrlKey?'hexagon':mode;
  const p=screenToWorld(event.clientX,event.clientY),v=g.vaultId&&vaults.get(g.vaultId);
  if(v){const b=vaultInterior(v),pad=g.width/2;p.x=Math.max(b.x+pad,Math.min(b.x+b.width-pad,p.x));p.y=Math.max(b.y+pad,Math.min(b.y+b.height-pad,p.y));}
  let dx=p.x-g.start.x,dy=p.y-g.start.y;
- if(event.shiftKey){const side=Math.min(Math.abs(dx),Math.abs(dy));dx=Math.sign(dx||1)*side;dy=Math.sign(dy||1)*side;}
+ if(g.shape==='hexagon'){
+   const ratio=Math.sqrt(3)/2;
+   const height=Math.min(Math.abs(dx)/ratio,Math.abs(dy));
+   dx=Math.sign(dx||1)*height*ratio;
+   dy=Math.sign(dy||1)*height;
+ }else if(event.shiftKey){const side=Math.min(Math.abs(dx),Math.abs(dy));dx=Math.sign(dx||1)*side;dy=Math.sign(dy||1)*side;}
  const x=Math.min(g.start.x,g.start.x+dx),y=Math.min(g.start.y,g.start.y+dy),w=Math.abs(dx),h=Math.abs(dy),points=[];
  g.bounds={x,y,width:w,height:h};
- if(g.shape==='ellipse'){for(let i=0;i<=256;i++){const a=i*Math.PI*2/256;points.push([x+w/2+Math.cos(a)*w/2,y+h/2+Math.sin(a)*h/2]);}}
+ if(g.shape==='hexagon'){for(const [u,v] of [[.5,0],[1,.25],[1,.75],[.5,1],[0,.75],[0,.25],[.5,0]])points.push([x+u*w,y+v*h]);}
+ else if(g.shape==='ellipse'){for(let i=0;i<=256;i++){const a=i*Math.PI*2/256;points.push([x+w/2+Math.cos(a)*w/2,y+h/2+Math.sin(a)*h/2]);}}
  else{const r=Math.min(w,h)*.06;for(const [cx,cy,start]of [[x+w-r,y+r,-Math.PI/2],[x+w-r,y+h-r,0],[x+r,y+h-r,Math.PI/2],[x+r,y+r,Math.PI]])for(let i=0;i<=32;i++){const a=start+i*Math.PI/64;points.push([cx+Math.cos(a)*r,cy+Math.sin(a)*r]);}points.push(points[0]);}
  g.points=points;preview.replaceChildren();
- const node=document.createElementNS(svgNS,g.shape==='ellipse'?'ellipse':'rect'),a=worldToScreen([x,y]);
- if(g.shape==='ellipse'){node.setAttribute('cx',a[0]+w*camera.scale/2);node.setAttribute('cy',a[1]+h*camera.scale/2);node.setAttribute('rx',w*camera.scale/2);node.setAttribute('ry',h*camera.scale/2);}
+ const node=document.createElementNS(svgNS,g.shape==='hexagon'?'polygon':g.shape==='ellipse'?'ellipse':'rect'),a=worldToScreen([x,y]);
+ if(g.shape==='hexagon')node.setAttribute('points',points.map(point=>worldToScreen(point).join(',')).join(' '));
+ else if(g.shape==='ellipse'){node.setAttribute('cx',a[0]+w*camera.scale/2);node.setAttribute('cy',a[1]+h*camera.scale/2);node.setAttribute('rx',w*camera.scale/2);node.setAttribute('ry',h*camera.scale/2);}
  else{for(const [key,value]of Object.entries({x:a[0],y:a[1],width:w*camera.scale,height:h*camera.scale,rx:Math.min(w,h)*camera.scale*.06}))node.setAttribute(key,value);}
  node.setAttribute('fill','none');node.setAttribute('stroke',g.color);node.setAttribute('stroke-width',g.width*camera.scale);preview.append(node);
 }
+for (const type of ['keydown','keyup']) window.addEventListener(type, event => {
+  if (event.key !== 'Control' || gesture?.type !== 'shape' || !gesture.lastScreen) return;
+  updateShapeGesture({clientX:gesture.lastScreen.x, clientY:gesture.lastScreen.y, ctrlKey:type==='keydown', shiftKey:event.shiftKey});
+}, {capture:true});
 viewport.addEventListener('pointerdown',event=>{
  if(event.button!==0||gesture||spaceHeld||zHeld||event.altKey||vaultBusy||vaultDrag||historyBusy||canvasActions||editingWriting||editingNoteId||event.target.closest('button,a,input,textarea,.vault-head,.vault-form,.vault-resize'))return;
  if(['rectangle','ellipse'].includes(mode)){
@@ -3179,7 +3193,7 @@ function addStroke(stroke, deferRender = false) {
   }
   if(stroke.shape){
     const b=pointBounds(stroke.points,0,stroke.points.length-1),w=b.maxX-b.minX,h=b.maxY-b.minY,path=new Path2D();
-    if(w>0&&h>0){if(stroke.shape==='ellipse')path.ellipse(w/2,h/2,w/2,h/2,0,0,Math.PI*2);else path.roundRect(0,0,w,h,Math.min(w,h)*.06);}
+    if(w>0&&h>0){if(stroke.shape==='hexagon'){stroke.points.forEach((point,index)=>{if(index===0)path.moveTo(point[0]-b.minX,point[1]-b.minY);else path.lineTo(point[0]-b.minX,point[1]-b.minY);});path.closePath();}else if(stroke.shape==='ellipse')path.ellipse(w/2,h/2,w/2,h/2,0,0,Math.PI*2);else path.roundRect(0,0,w,h,Math.min(w,h)*.06);}
     const exact={path,x:b.minX,y:b.minY,bounds:b};chunks.full=[exact];chunks.coarse=exact;chunks.tiny=exact;
   }
   strokeChunks.set(stroke.id, chunks);
@@ -4108,6 +4122,13 @@ function scheduleMagicRender() {
 }
 // Cache only selected strokes; match drawing smoothing and its distant LOD.
 const magicStrokeGeometry = new WeakMap();
+function magicStrokeScreenPath(stroke) {
+  const points = magicStrokeRenderPoints(stroke).map(worldToScreen);
+  if (stroke.shape === 'hexagon') {
+    return points.map((point, index) => `${index === 0 ? 'M' : 'L'}${point[0]} ${point[1]}`).join(' ') + 'Z';
+  }
+  return smoothPath(points);
+}
 function magicStrokeRenderPoints(stroke) {
   const points=stroke.points;
   let cached=magicStrokeGeometry.get(stroke);
@@ -4129,7 +4150,7 @@ function renderMagicLaser() {
     let node;
     if (entry.kind === 'strokes') {
       node=document.createElementNS(svgNS,'path');
-      node.setAttribute('d',smoothPath(magicStrokeRenderPoints(object).map(worldToScreen)));
+      node.setAttribute('d',magicStrokeScreenPath(object));
       const screenThickness=object.width*camera.scale;
       node.setAttribute('stroke-width',Math.max(2,screenThickness+2));
       // Thin distant strokes retain the colors without allocating blur surfaces.
@@ -4286,7 +4307,7 @@ function renderFileGlow() {
     if(!b || camera.x+(b.x+b.width)*camera.scale < -24 || camera.y+(b.y+b.height)*camera.scale < -24 ||
        camera.x+b.x*camera.scale > innerWidth+24 || camera.y+b.y*camera.scale > innerHeight+24) continue;
     let node;
-    if(kind==='strokes') {node=document.createElementNS(svgNS,'path');node.setAttribute('d',smoothPath(magicStrokeRenderPoints(member).map(worldToScreen)));node.setAttribute('stroke-width',String(Math.max(2,member.width*camera.scale+2)));}
+    if(kind==='strokes') {node=document.createElementNS(svgNS,'path');node.setAttribute('d',magicStrokeScreenPath(member));node.setAttribute('stroke-width',String(Math.max(2,member.width*camera.scale+2)));}
     else {node=document.createElementNS(svgNS,'rect');node.setAttribute('x',camera.x+b.x*camera.scale);node.setAttribute('y',camera.y+b.y*camera.scale);node.setAttribute('width',b.width*camera.scale);node.setAttribute('height',b.height*camera.scale);node.setAttribute('rx','7');node.setAttribute('stroke-width','2');}
     node.style.stroke='url(#fileLinkWaves)';nodes.push(node);
   }
@@ -4849,7 +4870,7 @@ function updateScreenFrozen() {
 function screenFrozenVisual(entry,object) {
   const group=document.createElementNS(svgNS,'g'); let node;
   if(entry.kind==='strokes') {
-    node=document.createElementNS(svgNS,'path'); node.setAttribute('d',smoothPath(magicStrokeRenderPoints(object).map(worldToScreen)));
+    node=document.createElementNS(svgNS,'path'); node.setAttribute('d',magicStrokeScreenPath(object));
   } else {
     const b=magicBounds(entry.kind,object); node=document.createElementNS(svgNS,'rect');
     node.setAttribute('x',camera.x+b.x*camera.scale); node.setAttribute('y',camera.y+b.y*camera.scale);
@@ -4951,6 +4972,7 @@ viewport.addEventListener('pointerdown', event => {
   if (event.button === 1 || (event.button === 0 && (spaceHeld || mode === 'pan') && !zHeld)) {
     const inversePan=event.altKey && event.button!==1;
     const frozen=inversePan ? inverseTargets(event) : [];
+    if (spaceHeld) spaceUsedForAction = true;
     gesture = { type: 'pan', pointer: event.pointerId, startX: event.clientX, startY: event.clientY, x: camera.x, y: camera.y,
       frozen, viewBefore:{...camera}, inverseDx:0, inverseDy:0, inversePanBounds:frozen.length?inversePanLimits(frozen):null };
     if(inversePan && !frozen.length) toast(i18n.t('Pon el puntero sobre un elemento desbloqueado para fijarlo'));
@@ -5806,7 +5828,7 @@ window.addEventListener('keydown', event => {
   if (event.key==='Alt' && zHeld) { inverseZoomHeld=true; updateZoomCursor(); }
   if (event.code === 'Space' && !event.ctrlKey && !event.metaKey && !editingText(event.target) && !clearDialog.open) {
     event.preventDefault();
-    if(!event.repeat&&!gesture)previewUnderPointer();
+    if (!spaceHeld && !event.repeat) { spaceHeld = true; spaceUsedForAction = false; }
     return;
   }
   if (event.key.toLowerCase()==='f' && !event.altKey && !event.ctrlKey && !event.metaKey && !editingText(event.target) && !clearDialog.open) {
@@ -5816,11 +5838,11 @@ window.addEventListener('keydown', event => {
   if(event.key.toLowerCase()==='r'){event.preventDefault();if(!event.repeat&&!gesture)setMode('rectangle');return;}
   if(['l','q'].includes(event.key.toLowerCase())){event.preventDefault();if(!event.repeat)toggleCanvasLock();return;}
   if(event.key.toLowerCase()==='v'){event.preventDefault();if(!event.repeat){const card=document.querySelector('.text-card:hover'),hit=card?items.get(card.dataset.id):notePick(pointerPosition.x,pointerPosition.y);if(hit?.type==='text'||hit?.type==='note')toggleNoteBackground(hit.id);}return;}
-  if(event.key.toLowerCase()==='x') {event.preventDefault();if(!event.repeat) deleteObjectUnderPointer();return;}
+  if(event.key.toLowerCase()==='x' || event.key==='Delete') {event.preventDefault();if(!event.repeat) deleteObjectUnderPointer();return;}
   if (/^[1-5]$/.test(event.key)) {
     event.preventDefault();
     if (!event.repeat && !gesture) {
-      if (spaceHeld) saveCanvasView(event.key);
+      if (spaceHeld) { spaceUsedForAction = true; saveCanvasView(event.key); }
       else restoreCanvasView(event.key);
     }
     return;
@@ -5859,7 +5881,12 @@ window.addEventListener('keydown', event => {
   if (event.key.toLowerCase() === 'z') { event.preventDefault(); zHeld = true; updateZoomCursor(); }
 });
 window.addEventListener('keyup', event => {
-  if (event.code === 'Space') releaseSpacePan();
+  if (event.code === 'Space' && spaceHeld) {
+    const preview = !spaceUsedForAction && !gesture && !editingText(event.target) && !clearDialog.open;
+    releaseSpacePan();
+    spaceUsedForAction = false;
+    if (preview) { event.preventDefault(); previewUnderPointer(); }
+  }
   if (event.key==='Alt') { releaseDrawLaser(); inverseZoomHeld=false; inversePinnedTargets=null; updateZoomCursor(); }
   if (event.key.toLowerCase() === 'z') { zHeld = false; inverseZoomHeld=false; updateZoomCursor(); }
 });
@@ -6091,3 +6118,33 @@ const copyMediaToggle=document.querySelector('#copyMediaOnImport');
 copyMediaToggle.checked=localStorage.getItem('apoxia.copyMediaOnImport')!=='false';
 copyMediaToggle.disabled=!window.apoxiaDesktop?.importLinkedMedia;
 copyMediaToggle.addEventListener('change',()=>localStorage.setItem('apoxia.copyMediaOnImport',String(copyMediaToggle.checked)));
+
+async function initializeCanvasChooser() {
+  if (!window.apoxiaDesktop?.canvases) return;
+  const section = document.querySelector('#canvasChooser');
+  const choice = document.querySelector('#canvasChoice');
+  const form = document.querySelector('#newCanvasForm');
+  try {
+    const catalog = await window.apoxiaDesktop.canvases('list');
+    for (const entry of catalog.canvases) {
+      const option = document.createElement('option');
+      option.value = entry.id; option.textContent = entry.name; choice.append(option);
+    }
+    choice.value = catalog.current; section.hidden = false;
+    let busy = false;
+    async function change(action, value) {
+      if (busy || canvasTransferBusy || gesture || vaultDrag || historyBusy) return;
+      busy = true; choice.disabled = true; form.querySelector('button').disabled = true;
+      try { await window.apoxiaDesktop.canvases(action, value); }
+      catch (error) { choice.value = catalog.current; document.body.style.pointerEvents = ''; toast(error.message); }
+      finally { busy = false; choice.disabled = false; form.querySelector('button').disabled = false; }
+    }
+    choice.addEventListener('change', () => change('switch', choice.value));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const name = document.querySelector('#newCanvasName').value.trim();
+      if (name) change('create', name);
+    });
+  } catch (error) { toast(error.message); }
+}
+initializeCanvasChooser();

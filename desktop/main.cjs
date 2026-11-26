@@ -106,6 +106,65 @@ async function closeApp() {
 // systemd stops the main process first, leaving the backend alive long enough
 // to flush edits and seal open Vaults before the app exits.
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{if(!quitting)closeApp();});
+function registerCurrentCanvas(name = 'Principal') {
+  config.canvases ||= [];
+  let entry = config.canvases.find(value => value.directory === canvasDir);
+  if (!entry) {
+    entry = {id:randomUUID(), name, directory:canvasDir};
+    config.canvases.push(entry);
+  }
+  return entry;
+}
+function canvasCatalog() {
+  const current = registerCurrentCanvas();
+  return {current:current.id, canvases:config.canvases.map(({id,name}) => ({id,name}))};
+}
+async function changeCanvas(id, name) {
+  if (closing) throw new Error('Espera a que termine el guardado');
+  const previousEntry = registerCurrentCanvas();
+  let target = config.canvases.find(entry => entry.id === id);
+  if (name !== undefined) {
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) throw new Error('Escribe un nombre de hasta 80 caracteres');
+    const newId = randomUUID();
+    target = {id:newId, name:name.trim(), directory:path.join(profile,'canvases',newId), preferences:{}};
+    await fs.mkdir(target.directory, {recursive:true, mode:0o700});
+  }
+  if (!target) throw new Error('Canvas no disponible');
+  if (target.directory === canvasDir) return canvasCatalog();
+  await window.webContents.executeJavaScript('window.apoxiaPrepareQuit?.()', true);
+  previousEntry.preferences = {...preferences};
+  const previous = {canvasDir, preferences:{...preferences}, config:structuredClone(config)};
+  closing = true;
+  try {
+    await stopBackend();
+    canvasDir = target.directory;
+    preferences = {...(target.preferences || {})};
+    config.canvasDir = canvasDir;
+    config.port = await startBackend(config.port || 0);
+    if (!config.canvases.some(entry => entry.id === target.id)) config.canvases.push(target);
+    await writeJson(configPath, config);
+    await writeJson(prefsPath, preferences);
+    await window.webContents.executeJavaScript('for(const key of Object.keys(localStorage)) if(/^(apoxia|referencias\\.)/.test(key)) localStorage.removeItem(key)');
+    installMenu();
+    await window.loadURL(`${origin}/`);
+    return canvasCatalog();
+  } catch (error) {
+    await stopBackend().catch(()=>{});
+    canvasDir = previous.canvasDir; preferences = previous.preferences; config = previous.config;
+    config.port = await startBackend(config.port || 0);
+    await writeJson(configPath, config); await writeJson(prefsPath, preferences);
+    await window.loadURL(`${origin}/`);
+    throw error;
+  } finally { closing = false; }
+}
+ipcMain.handle('desktop:canvases', async (event, action, value) => {
+  trusted(event);
+  if (action === 'list') return canvasCatalog();
+  if (!['create','switch'].includes(action)) throw new Error('Acción de canvas inválida');
+  if (transferPromise) throw new Error('Ya hay una operación de archivos en curso');
+  transferPromise = changeCanvas(action === 'switch' ? value : null, action === 'create' ? value : undefined);
+  try { return await transferPromise; } finally { transferPromise = null; }
+});
 async function importCanvas() {
   if(transferPromise) throw new Error(t("Ya hay una operación de archivos en curso"));
   const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: t('Importar una copia de la carpeta data de otro canvas'), properties: ['openDirectory'] });
@@ -152,13 +211,15 @@ async function transferCanvas(action) {
     let imported;
     try {progress({phase:'import',completed:0,total:0});imported=await archive.extractZip(choice.filePaths[0],directory,progress);}
     catch(error){await fs.rm(directory,{recursive:true,force:true});throw error;}
-    const previous={canvasDir,config:{...config},links:{...links},preferences:{...preferences}};
+    registerCurrentCanvas().preferences = {...preferences};
+    const previous={canvasDir,config:structuredClone(config),links:{...links},preferences:{...preferences}};
     const wasClosing=closing;closing=true;
     try {
       await stopBackend();
       canvasDir=imported.data;links={...links,...imported.registry};
       preferences=Object.fromEntries(Object.entries(imported.preferences).filter(([key,value])=>/^(apoxia|referencias\.)/.test(key) && typeof value==='string'));
       config.canvasDir=canvasDir;
+      registerCurrentCanvas(path.basename(choice.filePaths[0], '.zip'));
       config.port=await startBackend(config.port || 0);
       await writeJson(configPath,config);await writeJson(linksPath,links);await writeJson(prefsPath,preferences);
       await window.webContents.executeJavaScript('for(const key of Object.keys(localStorage)) if(/^(apoxia|referencias\\.)/.test(key)) localStorage.removeItem(key)');
@@ -297,6 +358,7 @@ else {
       await fs.cp(source,imported,{recursive:true,dereference:false,filter:value=>!['.server.lock','tmp'].includes(path.basename(value))});
       canvasDir=imported;config.canvasDir=imported;
     }
+    registerCurrentCanvas(config.canvases?.length ? 'Importado' : 'Principal');
     const port = await startBackend(config.port || 0).catch(error => { if (error.code === 'EADDRINUSE') return startBackend(0); throw error; });
     config.port = port; await writeJson(configPath, config);
     window = new BrowserWindow({ title: 'Apoxia SketchBook', width: config.width || 1440, height: config.height || 960, minWidth: 700, minHeight: 500,

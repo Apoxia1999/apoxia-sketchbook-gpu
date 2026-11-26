@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('apoxiaDesktop', {
   platform: process.platform,
+  canvases: (action, value) => ipcRenderer.invoke('desktop:canvases', action, value),
   onPasteCommand: callback => {const listener=()=>callback();ipcRenderer.on('desktop:paste-command',listener);return ()=>ipcRenderer.removeListener('desktop:paste-command',listener);},
   readClipboardImage: () => ipcRenderer.invoke('desktop:clipboard-image'),
   pasteNative: () => ipcRenderer.invoke('desktop:paste-native'),

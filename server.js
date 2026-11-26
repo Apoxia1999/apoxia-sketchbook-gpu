@@ -726,7 +726,7 @@ const server = http.createServer((req,res)=>requestContext.run({session:null},as
     if (req.method === 'POST' && pathname === '/api/strokes') {
       const input = await readJson(req, 2000000);
       if (!Array.isArray(input.points) || input.points.length < 2 || input.points.length > 20000 || !input.points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)) || !/^#[0-9a-fA-F]{6}$/.test(input.color) || !Number.isFinite(input.width) || input.width < 1e-12 || input.width > 1e12) return json(res, 400, { error: 'Trazo inválido' });
-      if(input.shape!==undefined&&!['rectangle','ellipse'].includes(input.shape))return json(res,400,{error:'Forma inválida'});
+      if(input.shape!==undefined&&!['rectangle','ellipse','hexagon'].includes(input.shape))return json(res,400,{error:'Forma inválida'});
       const stroke = { id: randomUUID(), points: input.points, color: input.color, width: input.width };
       if(input.shape)stroke.shape=input.shape;
       if (input.vaultId) await storage.assign('strokes', stroke.id, input.vaultId, session);
@@ -739,7 +739,7 @@ const server = http.createServer((req,res)=>requestContext.run({session:null},as
       const batch = input.strokes;
       if (!Array.isArray(batch) || !batch.length || batch.length > 20000 || new Set(batch.map(stroke => stroke?.id)).size !== batch.length) return json(res, 400, { error: 'Lista de trazados inválida' });
       for (const stroke of batch) {
-        if (!stroke || (stroke.shape!==undefined&&!['rectangle','ellipse'].includes(stroke.shape)) || !/^[0-9a-f-]{36}$/.test(stroke.id || '') || strokes.has(stroke.id) || !Array.isArray(stroke.points) || stroke.points.length < 2 || stroke.points.length > 20000 || !stroke.points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)) || !/^#[0-9a-fA-F]{6}$/.test(stroke.color) || !Number.isFinite(stroke.width) || stroke.width < 1e-12 || stroke.width > 1e12) return json(res, 400, { error: 'Trazo inválido' });
+        if (!stroke || (stroke.shape!==undefined&&!['rectangle','ellipse','hexagon'].includes(stroke.shape)) || !/^[0-9a-f-]{36}$/.test(stroke.id || '') || strokes.has(stroke.id) || !Array.isArray(stroke.points) || stroke.points.length < 2 || stroke.points.length > 20000 || !stroke.points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)) || !/^#[0-9a-fA-F]{6}$/.test(stroke.color) || !Number.isFinite(stroke.width) || stroke.width < 1e-12 || stroke.width > 1e12) return json(res, 400, { error: 'Trazo inválido' });
         if (!storage.accessible('strokes', stroke.id, session) || (stroke.vaultId && (!vaults.has(stroke.vaultId) || !storage.isOpen(vaults.get(stroke.vaultId), session)))) return json(res, 404, { error: 'Contenido no disponible' });
         const owner = storage.owner('strokes', stroke.id);
         if (owner && owner.id !== stroke.vaultId) return json(res, 409, { error: 'El trazo pertenece a otra Vault' });
@@ -766,7 +766,7 @@ const server = http.createServer((req,res)=>requestContext.run({session:null},as
     if (req.method === 'POST' && pathname === '/api/strokes/restore') {
       const stroke = await readJson(req, 2000000);
       if (!storage.accessible('strokes', stroke.id, session)) return json(res, 404, { error: 'Contenido no disponible' });
-      if ((stroke.shape!==undefined&&!['rectangle','ellipse'].includes(stroke.shape)) || !/^[0-9a-f-]{36}$/.test(stroke.id || '') || strokes.has(stroke.id) || !Array.isArray(stroke.points) || stroke.points.length < 2 || stroke.points.length > 20000 || !stroke.points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)) || !/^#[0-9a-fA-F]{6}$/.test(stroke.color) || !Number.isFinite(stroke.width) || stroke.width < 1e-12 || stroke.width > 1e12) return json(res, 400, { error: 'Trazo inválido' });
+      if ((stroke.shape!==undefined&&!['rectangle','ellipse','hexagon'].includes(stroke.shape)) || !/^[0-9a-f-]{36}$/.test(stroke.id || '') || strokes.has(stroke.id) || !Array.isArray(stroke.points) || stroke.points.length < 2 || stroke.points.length > 20000 || !stroke.points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)) || !/^#[0-9a-fA-F]{6}$/.test(stroke.color) || !Number.isFinite(stroke.width) || stroke.width < 1e-12 || stroke.width > 1e12) return json(res, 400, { error: 'Trazo inválido' });
       if (stroke.vaultId) await storage.assign('strokes', stroke.id, stroke.vaultId, session);
       delete stroke.vaultId;
       strokes.set(stroke.id, stroke);
