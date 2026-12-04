@@ -775,7 +775,7 @@ let spaceHeld = false;
 let spaceUsedForAction = false;
 let spatialAudio = null;
 let spatialAudioContext = null;
-let spatialAudioFrame = 0;
+let spatialAudioFrame = 0, spatialAudioTimer = 0;
 let modeBeforeSpace = null;
 let cameraFrame = 0;
 let previewFrame = 0;
@@ -2636,7 +2636,8 @@ viewport.addEventListener('dblclick',event=>{
 
 function stopSpatialAudio() {
   cancelAnimationFrame(spatialAudioFrame);
-  spatialAudioFrame = 0;
+  clearTimeout(spatialAudioTimer);
+  spatialAudioFrame = spatialAudioTimer = 0;
   if (!spatialAudio) return;
   const {element, source, gain, panner, id} = spatialAudio;
   element.pause();
@@ -2679,9 +2680,11 @@ function updateSpatialAudio() {
   state.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, (x - innerWidth/2) / (innerWidth/2))), spatialAudioContext.currentTime, .08);
 }
 function animateSpatialAudio() {
+  spatialAudioFrame = spatialAudioTimer = 0;
   updateSpatialAudio();
   const state = spatialAudio;
   if (!state) return;
+  if (document.hidden || !windowFocused) { spatialAudioTimer = setTimeout(animateSpatialAudio, 1000); return; }
   const time = performance.now() / 1000;
   const paths = cards.get(state.id)?.querySelectorAll('.audio-wave');
   paths?.forEach((path, ring) => {
@@ -2694,7 +2697,8 @@ function animateSpatialAudio() {
     }
     path.setAttribute('d', points.join(' ')+'Z');
   });
-  spatialAudioFrame = requestAnimationFrame(animateSpatialAudio);
+  if (performance.now() - lastVisualInteraction < 800) spatialAudioFrame = requestAnimationFrame(animateSpatialAudio);
+  else spatialAudioTimer = setTimeout(animateSpatialAudio, 1000);
 }
 window.addEventListener('pagehide', stopSpatialAudio);
 function setupSpatialAudio(card, item, frame) {
@@ -5971,17 +5975,23 @@ setInterval(async () => {
 }, 30000);
 setInterval(() => { if ([...items.values()].some(item => item.status === 'processing')) refreshItems(); }, 1500);
 
-// Approximate browser frame cadence; update the badge twice per second so it
-// adds minimal layout work and does not touch the canvas render loop.
+// Measure browser frame cadence while active, then sample once per second at rest.
+// The counter never redraws the canvas itself.
 const fpsBadge = document.createElement('div');
 fpsBadge.className = 'fps-trial-counter';
 fpsBadge.setAttribute('aria-label', i18n.t('Contador aproximado de FPS del navegador'));
 fpsBadge.textContent = 'FPS —';
 document.body.append(fpsBadge);
-let fpsFrame = 0, fpsLast = 0, fpsElapsed = 0, fpsSamples = 0, fpsPeak = 0;
+let fpsFrame = 0, fpsTimer = 0, fpsLast = 0, fpsElapsed = 0, fpsSamples = 0, fpsPeak = 0;
+let lastVisualInteraction = performance.now(), windowFocused = true;
+function scheduleFpsCounter() {
+  if (document.hidden || !windowFocused) return;
+  if (performance.now() - lastVisualInteraction < 800) fpsFrame = requestAnimationFrame(updateFpsCounter);
+  else fpsTimer = setTimeout(() => updateFpsCounter(performance.now()), 1000);
+}
 function updateFpsCounter(now) {
-  fpsFrame = 0;
-  if (document.hidden) return;
+  fpsFrame = fpsTimer = 0;
+  if (document.hidden || !windowFocused) return;
   if (fpsLast) {
     const interval = now - fpsLast;
     fpsElapsed += interval;
@@ -5994,15 +6004,33 @@ function updateFpsCounter(now) {
     }
   }
   fpsLast = now;
-  fpsFrame = requestAnimationFrame(updateFpsCounter);
+  scheduleFpsCounter();
 }
 function resetFpsCounter() {
-  if (fpsFrame) cancelAnimationFrame(fpsFrame);
-  fpsFrame = 0; fpsLast = 0; fpsElapsed = 0; fpsSamples = 0; fpsPeak = 0;
+  cancelAnimationFrame(fpsFrame);
+  clearTimeout(fpsTimer);
+  fpsFrame = fpsTimer = fpsLast = fpsElapsed = fpsSamples = fpsPeak = 0;
   fpsBadge.textContent = 'FPS —';
-  if (!document.hidden) fpsFrame = requestAnimationFrame(updateFpsCounter);
+  scheduleFpsCounter();
 }
+function markVisualInteraction() {
+  if (document.hidden || !windowFocused) return;
+  lastVisualInteraction = performance.now();
+  if (fpsTimer) {
+    clearTimeout(fpsTimer); fpsTimer = 0;
+    fpsLast = fpsElapsed = fpsSamples = fpsPeak = 0;
+    if (!fpsFrame) fpsFrame = requestAnimationFrame(updateFpsCounter);
+  }
+  if (spatialAudioTimer) {
+    clearTimeout(spatialAudioTimer); spatialAudioTimer = 0;
+    if (!spatialAudioFrame) spatialAudioFrame = requestAnimationFrame(animateSpatialAudio);
+  }
+}
+for (const type of ['pointermove','pointerdown','pointerup','wheel','keydown','keyup','touchmove'])
+  window.addEventListener(type, markVisualInteraction, {capture:true,passive:true});
 document.addEventListener('visibilitychange', resetFpsCounter);
+window.addEventListener('blur', () => {windowFocused = false; resetFpsCounter();});
+window.addEventListener('focus', () => {windowFocused = true; lastVisualInteraction = performance.now(); resetFpsCounter(); markVisualInteraction();});
 resetFpsCounter();
 
 window.apoxiaPrepareQuit=async () => {
