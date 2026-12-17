@@ -2349,6 +2349,20 @@ async function pasteClipboardOnCanvas(){
  canvasPasteBusy=true;
  try{
   await systemClipboardWrite.catch(()=>{});
+  if(window.apoxiaDesktop?.pasteCanvasImages){
+   const targetVault=vaults.get(vaultScopeAtScreen(position.x,position.y));
+   if(targetVault&&!targetVault.open)throw Error(i18n.t('Abre la Vault antes de importar dentro'));
+   canvasActions++;
+   try{
+    const result=await window.apoxiaDesktop.pasteCanvasImages(screenToWorld(position.x,position.y),Boolean(objectClipboard.length));
+    if(result?.local){await pasteCanvasObjects(position);return;}
+    if(result?.images){
+     const copies=applyDuplicatedObjects(result.images.map(object=>({kind:'items',object,vaultId:null})));
+     await reconcileVaults(copies.map(entry=>({...entry,vaultId:targetVault?.id||null})));
+     rememberDuplication(copies);return;
+    }
+   }finally{canvasActions--;}
+  }
   let image=null;
   try{image=await readClipboardImage();}catch(error){if(!objectClipboard.length)throw error;}
   if(epoch!==privateMemoryEpoch)return;
@@ -2366,13 +2380,36 @@ async function copyCanvasObjects(entries=copyableEntries()){
  if(!objectClipboard.length)return;
  copiedImageSignature=null;
  const sequence=++systemCopySequence,copied=objectClipboard;
+ const desktop=window.apoxiaDesktop;
+ const sharedImages=desktop?.copyCanvasImages&&copied.every(entry=>entry.kind==='items'&&entry.snapshot.type==='image'&&!vaults.get(entry.vaultId)?.configured);
  try{
+  if(sharedImages){
+   const images=copied.map(({id,snapshot})=>({id,x:snapshot.x,y:snapshot.y,displayWidth:snapshot.displayWidth||320,displayHeight:snapshot.displayHeight||180,crop:snapshot.crop}));
+   // Publish the desktop clipboard before decoding a potentially large PNG. Other
+   // SketchBook windows can paste the original images immediately.
+   systemClipboardWrite=desktop.copyCanvasImages(images);
+   const marker=await systemClipboardWrite.catch(()=>undefined);
+   if(marker===null)return; // A newer copy action already owns the clipboard.
+   if(marker&&copied.length===1&&sequence===systemCopySequence){
+    try{
+     const png=await clipboardImagePNG(copied[0].snapshot);
+     if(sequence===systemCopySequence)await desktop.previewCanvasClipboard(marker,new Uint8Array(await png.arrayBuffer()));
+    }catch{ /* The original images are still available to the desktop clipboard. */ }
+   }
+   if(marker){
+    if(sequence===systemCopySequence)toast(copied.length===1?i18n.t('Imagen copiada al portapapeles'):i18n.t('Imágenes copiadas al portapapeles'));
+    return;
+   }
+   if(sequence!==systemCopySequence)return;
+   if(copied.length>1)throw Error('Copia inválida');
+  }
+  if(desktop?.clearCanvasClipboard)await desktop.clearCanvasClipboard();
+  if(sequence!==systemCopySequence)return;
   if(copied.every(entry=>entry.kind==='writings'||entry.snapshot.type==='text')){
    systemClipboardWrite=navigator.clipboard.writeText(copied.map(entry=>entry.snapshot.text||'').join('\n\n'));
    await systemClipboardWrite;
    if(sequence===systemCopySequence)toast(i18n.t('Texto copiado al portapapeles'));
   }else if(copied.length===1&&copied[0].snapshot.type==='image'){
-   // Start the write during the keyboard gesture; decoding resolves its PNG promise.
    const png=clipboardImagePNG(copied[0].snapshot);png.catch(()=>{});
    copiedImageSignature=imageClipboardSignature(png).catch(()=>null);
    systemClipboardWrite=navigator.clipboard.write([new ClipboardItem({'image/png':png})]);
@@ -2397,15 +2434,18 @@ window.apoxiaDesktop?.onPasteCommand?.(()=>{
  pasteClipboardOnCanvas();
 });
 
+function applyDuplicatedObjects(objects){
+ for(const entry of objects){restoreCreatedMembership(entry.kind,{id:entry.object.id,vaultId:entry.vaultId});if(entry.kind==='strokes')addStroke(entry.object,true);else magicMap(entry.kind).set(entry.object.id,entry.object);if(entry.kind==='items')updateCard(entry.object);}
+ if(objects.some(entry=>entry.kind==='strokes'))redrawStrokes();
+ clearMagicSelection();rectangleSelection=true;
+ for(const entry of objects)magicSelection.set(`${entry.kind}:${entry.object.id}`,{kind:entry.kind,id:entry.object.id});
+ selectedWriting=null;lastSelectedItem=objects.find(entry=>entry.kind==='items')?.object.id||null;
+ gpuSceneDirty=true;noteGPUSceneDirty=true;renderCamera();updateCount();
+ return objects.map(entry=>({kind:entry.kind,id:entry.object.id}));
+}
 async function duplicateCanvasObjects(entries,dx=0,dy=0){
  const result=await apiChange('/api/duplicate','POST',{objects:entries,dx,dy});
- for(const entry of result.objects){restoreCreatedMembership(entry.kind,{id:entry.object.id,vaultId:entry.vaultId});if(entry.kind==='strokes')addStroke(entry.object,true);else magicMap(entry.kind).set(entry.object.id,entry.object);if(entry.kind==='items')updateCard(entry.object);}
- if(result.objects.some(entry=>entry.kind==='strokes'))redrawStrokes();
- clearMagicSelection();rectangleSelection=true;
- for(const entry of result.objects)magicSelection.set(`${entry.kind}:${entry.object.id}`,{kind:entry.kind,id:entry.object.id});
- selectedWriting=null;lastSelectedItem=result.objects.find(entry=>entry.kind==='items')?.object.id||null;
- gpuSceneDirty=true;noteGPUSceneDirty=true;renderCamera();updateCount();
- return result.objects.map(entry=>({kind:entry.kind,id:entry.object.id}));
+ return applyDuplicatedObjects(result.objects);
 }
 async function setCopyPresent(entry,present){
  if(entry.kind==='strokes')return setStrokePresent(entry.snapshot,present);

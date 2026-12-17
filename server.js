@@ -583,6 +583,64 @@ const server = http.createServer((req,res)=>requestContext.run({session:null},as
       catch (error) { for (const change of changes) Object.assign(change.object,change.before); throw error; }
       return json(res,200,{ok:true});
     }
+    if (req.method === 'POST' && ['/api/desktop/clipboard-images', '/api/desktop/paste-images'].includes(pathname)) {
+      if (!desktopToken || !localMediaKey || req.headers['x-apoxia-local-media-key'] !== localMediaKey) return json(res,403,{error:'No autorizado'});
+      const input = await readJson(req, 64000000);
+      if (!Array.isArray(input.images) || !input.images.length || input.images.length > 2000 || new Set(input.images.map(image => image?.id)).size !== input.images.length || input.images.some(image => !/^[0-9a-f-]{36}$/.test(image?.id || ''))) return json(res,400,{error:'Copia inválida'});
+      if (pathname === '/api/desktop/clipboard-images') {
+        const images = [];
+        for (const snapshot of input.images) {
+          const source = items.get(snapshot.id) || deletedItems.get(snapshot.id), owner = storage.owner('items',snapshot.id);
+          if (!source || source.type !== 'image' || owner?.crypto || owner?.passwordHash) return json(res,404,{error:'Contenido no disponible'});
+          if (source.status !== 'ready') return json(res,409,{error:'Espera a que termine la importación'});
+          if (![snapshot.x,snapshot.y,snapshot.displayWidth,snapshot.displayHeight].every(Number.isFinite) || snapshot.displayWidth <= 0 || snapshot.displayHeight <= 0) return json(res,400,{error:'Geometría de copia inválida'});
+          const image = {...structuredClone(source), x:snapshot.x, y:snapshot.y, displayWidth:snapshot.displayWidth, displayHeight:snapshot.displayHeight, crop:Crop.normalize(snapshot.crop)};
+          images.push(image);
+        }
+        return json(res,200,{images});
+      }
+      if (typeof input.sourceDirectory !== 'string' || !path.isAbsolute(input.sourceDirectory) || ![input.x,input.y].every(Number.isFinite)) return json(res,400,{error:'Copia inválida'});
+      const left = Math.min(...input.images.map(image => image.x)), top = Math.min(...input.images.map(image => image.y));
+      const right = Math.max(...input.images.map(image => image.x+image.displayWidth)), bottom = Math.max(...input.images.map(image => image.y+image.displayHeight));
+      if (![left,top,right,bottom].every(Number.isFinite)) return json(res,400,{error:'Geometría de copia inválida'});
+      const dx = input.x-(left+right)/2, dy = input.y-(top+bottom)/2;
+      const ids = new Map(input.images.map(image => [image.id,randomUUID()]));
+      const created = [], copiedFiles = [];
+      try {
+        for (const source of input.images) {
+          if (source.type !== 'image' || source.status !== 'ready' || ![source.x,source.y,source.displayWidth,source.displayHeight].every(Number.isFinite) || source.displayWidth <= 0 || source.displayHeight <= 0) throw Error('Copia inválida');
+          const image = structuredClone(source);
+          image.id = ids.get(source.id); image.x += dx; image.y += dy;
+          if (![image.x,image.y].every(Number.isFinite)) throw Error('Coordenadas inválidas');
+          image.crop = Crop.normalize(image.crop); image.locked = false; image.createdAt = Date.now();
+          delete image.deleted; delete image.importBatch; delete image.vaultId; delete image.fileLink;
+          image.connections = (image.connections || []).filter(link => ids.has(link.targetId)).map(link => ({...link,id:randomUUID(),targetId:ids.get(link.targetId)}));
+          // Copy the original bytes and already generated previews using the same
+          // image filenames as an ordinary import. Linked originals become independent copies.
+          const copyAsset = async (directory,suffix) => {
+            const from = path.join(input.sourceDirectory,directory,source.id+suffix);
+            if (!(await fsp.stat(from).catch(()=>null))?.isFile()) return false;
+            const destination = path.join(dataDir,directory,image.id+suffix);
+            await fsp.copyFile(from,destination,fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
+            copiedFiles.push(destination);
+            return true;
+          };
+          const original = /^\.[a-z0-9]{1,8}$/.test(image.originalExt || '') && await copyAsset('originals',image.originalExt);
+          const preview = await copyAsset('media','.webp');
+          await copyAsset('media','-thumb.webp');
+          if (image.gpuOriginalOnly ? !original : !preview) throw Error('La imagen ya no está disponible');
+          image.originalAvailable = Boolean(original); image.originalMissing = !original;
+          created.push(image);
+        }
+        for (const image of created) items.set(image.id,image);
+        await persist();
+        return json(res,201,{images:created});
+      } catch (error) {
+        for (const image of created) items.delete(image.id);
+        await Promise.all(copiedFiles.map(file => fsp.rm(file,{force:true})));
+        throw error;
+      }
+    }
     if(req.method==='POST'&&pathname==='/api/duplicate'){
       const input=await readJson(req,64000000),maps={items,writings,strokes};
       if(!Array.isArray(input.objects)||!input.objects.length||input.objects.length>2000||![input.dx??0,input.dy??0].every(Number.isFinite))return json(res,400,{error:'Copia inválida'});

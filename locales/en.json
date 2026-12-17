@@ -398,6 +398,7 @@
   "Media copiada a DATA": "Media copied to DATA",
   "Desactivado: usar el archivo original sin copiarlo. Se guardan miniaturas para el canvas.": "Off: use the original file without copying it. Canvas thumbnails are saved.",
   "Imagen copiada al portapapeles": "Image copied to clipboard",
+  "Imágenes copiadas al portapapeles": "Images copied to clipboard",
   "Copiado dentro del lienzo. No se pudo copiar al portapapeles del sistema.": "Copied within the canvas. Could not copy to the system clipboard.",
   "recorte de imagen": "image crop",
   "Atajos e interacción": "Shortcuts and interaction",

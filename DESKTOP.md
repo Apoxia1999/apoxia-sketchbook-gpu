@@ -15,7 +15,7 @@ Los binarios son para sistemas de escritorio modernos de 64 bits. No son compati
 
 La aplicación guarda datos y preferencias en su carpeta de usuario, separada de la instalación. En el menú **Archivo → Carpeta del canvas** puedes abrir la carpeta exacta. En Linux suele estar bajo `~/.config/Apoxia SketchBook GPU/`; en Windows bajo `%APPDATA%/Apoxia SketchBook GPU/`.
 
-La primera apertura crea un canvas propio. En **Opciones → Abrir canvas** puedes abrir o activar otro canvas en su propia ventana, manteniendo las ventanas anteriores abiertas. Cada una tiene su motor, datos y preferencias. Seleccionar de nuevo un canvas abierto activa su ventana existente. Al cerrar una ventana se guarda su canvas; las demás siguen funcionando.
+La primera apertura crea un canvas propio. En **Opciones → Abrir canvas** puedes abrir o activar otro canvas en su propia ventana, manteniendo las ventanas anteriores abiertas. Cada una tiene su motor, datos y preferencias. Seleccionar de nuevo un canvas abierto activa su ventana existente. Al cerrar una ventana se guarda su canvas; las demás siguen funcionando. Puedes seleccionar una o varias imágenes fuera de Vaults protegidas y copiar (Ctrl+C) y pegar (Ctrl+V) entre ventanas, conservando el original, los recortes y la disposición del grupo.
 
 Para trasladar uno existente:
 

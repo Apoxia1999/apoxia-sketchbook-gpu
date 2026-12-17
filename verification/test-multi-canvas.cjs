@@ -30,7 +30,7 @@ async function evaluate(target, expression) {
       });
       socket.addEventListener('close', () => reject(new Error('DevTools connection closed')), {once:true});
     });
-    socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));
+    socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true,userGesture:true}}));
     return await result;
   } finally { socket.close(); }
 }
@@ -51,7 +51,10 @@ async function main() {
   const ready = async target => evaluate(target, 'Boolean(window.__sketchGPU && window.apoxiaDesktop)');
   const catalog = async target => evaluate(target, "window.apoxiaDesktop.canvases('list')");
   const addNote = async (target,text) => evaluate(target, `(async()=>{const item=await (await fetch('/api/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({x:10,y:20,displayWidth:200,displayHeight:100,textFontSize:18})})).json();await fetch('/api/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:${JSON.stringify(text)}})});return item.id;})()`);
-  const readNotes = target => evaluate(target, "fetch('/api/items').then(r=>r.json()).then(items=>items.map(i=>i.text))");
+  const readNotes = target => evaluate(target, "fetch('/api/items').then(r=>r.json()).then(items=>items.filter(i=>i.type==='text').map(i=>i.text))");
+  const readImages = target => evaluate(target, "fetch('/api/items').then(r=>r.json()).then(items=>items.filter(i=>i.type==='image'))");
+  const pasteImages = target => evaluate(target, "(async()=>{await initialBoardReady;pointerOnPage=true;pointerPosition={x:innerWidth/2,y:innerHeight/2};await pasteClipboardOnCanvas();return document.querySelector('#toast').textContent;})()");
+  const copyImages = (target,ids) => evaluate(target,`(async()=>{await copyCanvasObjects(${JSON.stringify(ids)}.map(id=>({kind:'items',id})));return document.querySelector('#toast').textContent;})()`);
   try {
     const first = await waitFor(async () => { const [page] = await targets(); return page && await ready(page) && page; }, 'first canvas');
     const principal = await catalog(first);
@@ -78,6 +81,33 @@ async function main() {
     assert.equal((await targets()).length,2);
     assert.equal((await catalog(first)).current,principal.current);
     assert.equal((await catalog(second)).current,eagle.current);
+    const originals=await evaluate(first,`(async()=>{await initialBoardReady;const files=[];for(const [w,h,color] of [[48,24,'red'],[60,40,'blue']]){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const context=canvas.getContext('2d');context.fillStyle=color;context.fillRect(0,0,w,h);files.push(new File([await new Promise(r=>canvas.toBlob(r))],color+'.png',{type:'image/png'}));}await addFiles(files,300,300,{copyMedia:true});const images=[...items.values()].filter(i=>i.type==='image');const first=images[0];const cropped=await apiChange('/api/items/'+first.id,'PATCH',{crop:{x:.25,y:0,width:.5,height:1},displayWidth:180});items.set(first.id,cropped);updateCard(cropped);return [cropped,images[1]];})()`);
+    assert.equal(originals.length,2);
+    assert.match(await copyImages(first,[originals[0].id]),/copied|copiada/i);
+    const png=await evaluate(second,"window.apoxiaDesktop.readClipboardImage().then(value=>value&&({type:value.type,width:new DataView(value.bytes.buffer,value.bytes.byteOffset,value.bytes.byteLength).getUint32(16),height:new DataView(value.bytes.buffer,value.bytes.byteOffset,value.bytes.byteLength).getUint32(20)}))");
+    assert.deepEqual(png,{type:'image/png',width:24,height:24});
+    await pasteImages(first);assert.equal((await readImages(first)).length,3);
+    await evaluate(first,'travelHistory()');assert.equal((await readImages(first)).length,2);
+    await pasteImages(second);assert.equal((await readImages(second)).length,1);
+    assert.deepEqual((await readImages(second))[0].crop,originals[0].crop);
+    await evaluate(second,'travelHistory()');assert.equal((await readImages(second)).length,0);
+    assert.match(await copyImages(first,originals.map(i=>i.id)),/copied|copiadas/i);
+    const pasteToast=await pasteImages(second);
+    const pasted=await readImages(second);assert.equal(pasted.length,2,pasteToast);
+    assert.deepEqual(pasted.map(i=>i.crop),originals.map(i=>i.crop||null));
+    for(const [index,image] of pasted.entries()){
+      assert.notEqual(image.id,originals[index].id);
+      assert.equal(image.name,originals[index].name);
+      assert.equal(image.displayWidth,originals[index].displayWidth);
+      const digest=async(target,id)=>evaluate(target,`fetch('/original/${id}').then(r=>r.arrayBuffer()).then(b=>crypto.subtle.digest('SHA-256',b)).then(b=>Array.from(new Uint8Array(b)))`);
+      assert.deepEqual(await digest(second,image.id),await digest(first,originals[index].id));
+    }
+    assert.equal(pasted[1].x-pasted[0].x,originals[1].x-originals[0].x);
+    assert.equal(pasted[1].y-pasted[0].y,originals[1].y-originals[0].y);
+    await evaluate(second,'travelHistory()');assert.equal((await readImages(second)).length,0);
+    await evaluate(second,'travelHistory(true)');assert.equal((await readImages(second)).length,2);
+    assert.equal((await readImages(first)).length,2);
+    console.log('Cross-canvas grouped image clipboard, native PNG, originals, geometry and undo/redo verified.');
     // Closing just Eagle should preserve Principal, and reopening it should use its saved data.
     await evaluate(second,"setTimeout(()=>window.close(),0); true");
     await waitFor(async () => (await targets()).length===1,'closed Eagle window');
@@ -89,6 +119,13 @@ async function main() {
     await evaluate(first,"setTimeout(()=>window.close(),0); true");
     await waitFor(async()=>{ const runtime=JSON.parse(await fs.readFile(path.join(profile,'desktop-runtime.json'),'utf8')); return runtime.port===Number(new URL(reopened.url).port); },'primary backend promotion');
     assert.deepEqual(await readNotes(reopened),['Eagle only']);
+    await pasteImages(reopened);
+    assert.equal((await readImages(reopened)).length,4);
+    // Replacing the clipboard from outside SketchBook's object-copy path must win.
+    await evaluate(reopened,`window.apoxiaDesktop.canvases('switch',${JSON.stringify(eagle.current)})`);
+    await evaluate(reopened,`(async()=>{const canvas=document.createElement('canvas');canvas.width=82;canvas.height=41;const ctx=canvas.getContext('2d');ctx.fillStyle='green';ctx.fillRect(0,0,82,41);await navigator.clipboard.write([new ClipboardItem({'image/png':new Promise(r=>canvas.toBlob(r))})]);})()`);
+    await pasteImages(reopened);
+    const afterExternal=await readImages(reopened);assert.equal(afterExternal.length,5);assert.equal(afterExternal.at(-1).width,82);
     child.kill('SIGTERM');
     await Promise.race([exit,quitTimeout(30000)]);
     const config=JSON.parse(await fs.readFile(path.join(profile,'desktop.json'),'utf8'));

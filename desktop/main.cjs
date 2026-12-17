@@ -1,5 +1,5 @@
 require('./node2shell-guard.cjs');
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, utilityProcess, clipboard, ClipboardItem } = require('electron');
 const fs = require('node:fs/promises');
 const archive = require('./archive.cjs');
 const path = require('node:path');
@@ -9,6 +9,8 @@ const { spawn } = require('node:child_process');
 app.setName('Apoxia SketchBook GPU');
 const root = path.resolve(__dirname, '..');
 const sessions = new Map();
+const imageClipboardFormat = 'electron application/osclipboard;format="application/x-apoxia-canvas-images"';
+let canvasImageClipboard, clipboardRevision = 0, clipboardQueue = Promise.resolve();
 const pendingWrites = new Map();
 let primarySession, activeSession, quitting = false, quitPromise;
 let config = {}, links = {};
@@ -457,6 +459,83 @@ ipcMain.handle('desktop:open-original', async (event, id) => {
   if(!(await fs.stat(file)).isFile())
     throw new Error(t('Ruta del original inválida.'));
   await openLocalFile(file);
+});
+function queueClipboard(change) {
+  const operation = clipboardQueue.catch(()=>{}).then(change);
+  clipboardQueue = operation;
+  return operation;
+}
+async function clipboardMarker() {
+  try {
+    const entries = await clipboard.read();
+    const entry = entries.find(item => item.types.includes(imageClipboardFormat));
+    if (!entry) return null;
+    return await (await entry.getType(imageClipboardFormat)).text();
+  } catch { return null; }
+}
+async function writeImageClipboard(record, png = null) {
+  const contents = {[imageClipboardFormat]: new Blob([record.id])};
+  if (png) contents['image/png'] = new Blob([png],{type:'image/png'});
+  await clipboard.write([new ClipboardItem(contents)]);
+}
+async function clipboardBackend(session, endpoint, body) {
+  if (!session.backend?.pid || session.closing) throw Error(t('Canvas no disponible', session));
+  const response = await fetch(`${session.origin}/api/desktop/${endpoint}`, {
+    method:'POST', headers:{'Content-Type':'application/json','X-Apoxia-Desktop-Token':session.token,'X-Apoxia-Local-Media-Key':localMediaKey}, body:JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(t(result.error || 'Copia inválida', session));
+  return result;
+}
+ipcMain.handle('desktop:copy-canvas-images', (event, images) => {
+  const session = trusted(event), revision = ++clipboardRevision;
+  return queueClipboard(async () => {
+    if (revision !== clipboardRevision) return null;
+    try {
+      const result = await clipboardBackend(session,'clipboard-images',{images});
+      const record = {id:randomUUID(),source:session,images:result.images};
+      if (revision !== clipboardRevision) return null;
+      await writeImageClipboard(record);
+      canvasImageClipboard = record;
+      return record.id;
+    } catch (error) {
+      if (revision !== clipboardRevision) return null;
+      const previous = canvasImageClipboard;
+      canvasImageClipboard = null;
+      if (previous && await clipboardMarker() === previous.id) clipboard.clear();
+      throw error;
+    }
+  });
+});
+ipcMain.handle('desktop:preview-canvas-clipboard', (event, id, png) => {
+  const session = trusted(event);
+  return queueClipboard(async () => {
+    const record = canvasImageClipboard;
+    if (record?.source !== session || record.id !== id || await clipboardMarker() !== id) return false;
+    if (!(png instanceof Uint8Array) || !png.length) return false;
+    await writeImageClipboard(record,png);
+    return true;
+  });
+});
+ipcMain.handle('desktop:clear-canvas-clipboard', event => {
+  trusted(event); ++clipboardRevision;
+  return queueClipboard(async () => {
+    const record = canvasImageClipboard;
+    canvasImageClipboard = null;
+    if (record && await clipboardMarker() === record.id) clipboard.clear();
+  });
+});
+ipcMain.handle('desktop:paste-canvas-images', async (event, destination, hasLocalCopy) => {
+  const session = trusted(event);
+  await clipboardQueue.catch(()=>{});
+  const record = canvasImageClipboard;
+  if (!record || await clipboardMarker() !== record.id) return null;
+  if (record.source === session && hasLocalCopy) return {local:true};
+  const source = sessions.get(record.source.entry.id);
+  // Recheck the source if its canvas is still open, in case the image has
+  // since been moved into an encrypted Vault. Closed canvases retain public assets.
+  if (source && !source.closing && source.backend?.pid) await clipboardBackend(source,'clipboard-images',{images:record.images});
+  return clipboardBackend(session,'paste-images',{sourceDirectory:record.source.entry.directory,images:record.images,x:destination?.x,y:destination?.y});
 });
 ipcMain.handle('desktop:clipboard-image',async event=>{
   trusted(event);
