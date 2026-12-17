@@ -15,7 +15,9 @@ Los binarios son para sistemas de escritorio modernos de 64 bits. No son compati
 
 La aplicación guarda datos y preferencias en su carpeta de usuario, separada de la instalación. En el menú **Archivo → Carpeta del canvas** puedes abrir la carpeta exacta. En Linux suele estar bajo `~/.config/Apoxia SketchBook GPU/`; en Windows bajo `%APPDATA%/Apoxia SketchBook GPU/`.
 
-La primera apertura crea un canvas propio. Para trasladar uno existente:
+La primera apertura crea un canvas propio. En **Opciones → Abrir canvas** puedes abrir o activar otro canvas en su propia ventana, manteniendo las ventanas anteriores abiertas. Cada una tiene su motor, datos y preferencias. Seleccionar de nuevo un canvas abierto activa su ventana existente. Al cerrar una ventana se guarda su canvas; las demás siguen funcionando.
+
+Para trasladar uno existente:
 
 1. Cierra el servidor/app que usa el canvas de origen.
 2. En **Archivo → Importar copia de un canvas…**, elige su carpeta `data`, que contiene `state.json`.
@@ -106,7 +108,7 @@ Los cambios guardados se actualizan aproximadamente cada dos segundos. Cada vent
 
 ## Servicios independientes de Codex (este ordenador)
 
-Las unidades `apoxia-sketchbook.service` y `apoxia-lan.service` se instalan en `~/.config/systemd/user/` y se habilitan para la sesión gráfica. Electron y el acceso LAN siguen abiertos al cerrar Codex, arrancan al iniciar sesión y se reinician si terminan. Cerrar Electron con la X oculta la ventana y mantiene el motor en segundo plano. El acceso directo Apoxia SketchBook del menú Apps vuelve a mostrarla; este comportamiento se activa mediante APOXIA_KEEP_SERVER=1 en el servicio. Detener el servicio manda una señal que guarda los cambios y cierra el backend antes de salir.
+Las unidades `apoxia-sketchbook.service` y `apoxia-lan.service` se instalan en `~/.config/systemd/user/` y se habilitan para la sesión gráfica. Electron y el acceso LAN siguen abiertos al cerrar Codex, arrancan al iniciar sesión y se reinician si terminan. Cerrar la última ventana de Electron con la X la oculta y mantiene su motor en segundo plano. Las demás ventanas se cierran individualmente y guardan sus respectivos canvases. El acceso LAN comparte el primer canvas abierto hasta que se cierra esa ventana; entonces pasa al siguiente canvas disponible. El acceso directo Apoxia SketchBook del menú Apps vuelve a mostrarla; este comportamiento se activa mediante APOXIA_KEEP_SERVER=1 en el servicio. Detener el servicio manda una señal que guarda los cambios y cierra todos los motores antes de salir.
 
 La clave del enlace se conserva en `~/.config/Apoxia SketchBook GPU/lan-access.json`, con permisos privados. No cambia al reiniciar el servicio. La IP LAN configurada es `192.168.1.229`, puerto `8765`.
 

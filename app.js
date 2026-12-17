@@ -6152,25 +6152,49 @@ async function initializeCanvasChooser() {
   const section = document.querySelector('#canvasChooser');
   const choice = document.querySelector('#canvasChoice');
   const form = document.querySelector('#newCanvasForm');
-  try {
-    const catalog = await window.apoxiaDesktop.canvases('list');
-    for (const entry of catalog.canvases) {
+  const nameInput = document.querySelector('#newCanvasName');
+  let catalog;
+  let busy = false;
+  function updateCatalog(value) {
+    catalog = value;
+    choice.replaceChildren(...value.canvases.map(entry => {
       const option = document.createElement('option');
-      option.value = entry.id; option.textContent = entry.name; choice.append(option);
+      option.value = entry.id;
+      option.textContent = entry.name;
+      return option;
+    }));
+    choice.value = value.current;
+  }
+  async function change(action, value) {
+    if (busy || canvasTransferBusy || gesture || vaultDrag || historyBusy) {
+      choice.value = catalog.current;
+      return;
     }
-    choice.value = catalog.current; section.hidden = false;
-    let busy = false;
-    async function change(action, value) {
-      if (busy || canvasTransferBusy || gesture || vaultDrag || historyBusy) return;
-      busy = true; choice.disabled = true; form.querySelector('button').disabled = true;
-      try { await window.apoxiaDesktop.canvases(action, value); }
-      catch (error) { choice.value = catalog.current; document.body.style.pointerEvents = ''; toast(error.message); }
-      finally { busy = false; choice.disabled = false; form.querySelector('button').disabled = false; }
+    busy = true;
+    choice.disabled = true;
+    form.querySelector('button').disabled = true;
+    try {
+      updateCatalog(await window.apoxiaDesktop.canvases(action, value));
+      if (action === 'create') nameInput.value = '';
+      // This window still belongs to its original canvas; the target has its own window.
+      document.querySelector('#canvasSettings').hidePopover();
+    } catch (error) {
+      choice.value = catalog.current;
+      toast(error.message);
+    } finally {
+      busy = false;
+      choice.disabled = false;
+      form.querySelector('button').disabled = false;
     }
+  }
+  try {
+    window.apoxiaDesktop.onCanvasCatalog?.(updateCatalog);
+    updateCatalog(await window.apoxiaDesktop.canvases('list'));
+    section.hidden = false;
     choice.addEventListener('change', () => change('switch', choice.value));
     form.addEventListener('submit', event => {
       event.preventDefault();
-      const name = document.querySelector('#newCanvasName').value.trim();
+      const name = nameInput.value.trim();
       if (name) change('create', name);
     });
   } catch (error) { toast(error.message); }
