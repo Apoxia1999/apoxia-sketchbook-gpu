@@ -2,6 +2,7 @@ let canvasTransferBusy=false;
 window.addEventListener('keydown',event=>{if(canvasTransferBusy){event.preventDefault();event.stopImmediatePropagation();}},true);
 const i18n = window.apoxiaI18n;
 const viewport = document.querySelector('#viewport');
+const mediaHoverName = document.querySelector('#mediaHoverName');
 const world = document.querySelector('#world');
 const textLayer = document.querySelector('#textLayer');
 const writingLayer = document.querySelector('#writingLayer');
@@ -202,6 +203,7 @@ function privateMediaURL(url, id) {
   return owner?.encrypted ? `${url}?vault=${owner.id}&session=${mediaSession}` : url;
 }
 function purgeVaultMemory(vault) {
+  hideMediaHoverName();
   objectClipboard=objectClipboard.filter(entry=>entry.vaultId!==vault.id);
   clearStrokeTileCache();
   photoGPU.reset(); ownedPhotoGPU.reset();noteGPU.reset();ownedNoteGPU.reset();noteGPUSceneDirty=true;
@@ -1328,12 +1330,55 @@ function renderCamera() {
   renderFileGlow();
   if(window.__canvasFindReady)renderCanvasFindHighlight();
 }
+function hideMediaHoverName() {
+  if (mediaHoverName.hidden) return;
+  mediaHoverName.hidden = true;
+  mediaHoverName.textContent = '';
+  delete mediaHoverName.dataset.id;
+}
+function renderMediaHoverName() {
+  if (!showMedia || !pointerOnPage || document.hidden || gesture || vaultDrag) return hideMediaHoverName();
+  const {x,y} = pointerPosition;
+  const target = document.elementFromPoint(x,y);
+  if (!target || !viewport.contains(target) || target.closest('.text-card,.canvas-writing,.vault-head,.vault-form,.vault-resize,.empty-state,#dropHint,#writingEditor')) return hideMediaHoverName();
+  const card = target.closest('.video-card');
+  const item = items.get(card?.dataset.id || gpuPick(x,y)?.id);
+  if (!item || !['image','video'].includes(item.type) || !item.name || !vaultContentVisible('items',item.id)) return hideMediaHoverName();
+  const owner = vaults.get(vaultOwner('items',item.id));
+  const point = screenToWorld(x,y);
+  // Notes rendered directly on the GPU also cover images, even without a DOM card.
+  if (showTexts && (ownedNoteGPU.hit(point.x,point.y) || (!owner && noteGPU.hit(point.x,point.y)))) return hideMediaHoverName();
+  if (!owner && vaultAt(point.x,point.y)?.open === false) return hideMediaHoverName();
+  const box = vaultObjectBounds('items',item);
+  const clip = owner && !freeVaultObjectPreview('items',item) && !screenFrozen.has(`items:${item.id}`) ? vaultInterior(owner) : box;
+  const left = Math.max(0,camera.x+Math.max(box.x,clip.x)*camera.scale);
+  const top = Math.max(0,camera.y+Math.max(box.y,clip.y)*camera.scale);
+  const right = Math.min(innerWidth,camera.x+Math.min(box.x+box.width,clip.x+clip.width)*camera.scale);
+  const bottom = Math.min(innerHeight,camera.y+Math.min(box.y+box.height,clip.y+clip.height)*camera.scale);
+  if (x<left || x>right || y<top || y>bottom || right<=left || bottom<=top) return hideMediaHoverName();
+  // At overview zoom, place the label just below the thumbnail instead of covering it.
+  const small = right-left<100 || bottom-top<28;
+  const labelLeft = small ? Math.min(left,Math.max(0,innerWidth-105)) : left+5;
+  mediaHoverName.style.left = `${labelLeft}px`;
+  mediaHoverName.style.maxWidth = `${small ? Math.min(320,innerWidth-labelLeft-5) : Math.min(520,right-left-10)}px`;
+  if (small && bottom+28<innerHeight) {
+    mediaHoverName.style.top = `${bottom+4}px`;
+    mediaHoverName.style.bottom = 'auto';
+  } else {
+    mediaHoverName.style.top = 'auto';
+    mediaHoverName.style.bottom = `${small && top>25 ? innerHeight-top+4 : innerHeight-bottom+5}px`;
+  }
+  if (mediaHoverName.textContent !== item.name) mediaHoverName.textContent = item.name;
+  mediaHoverName.dataset.id = item.id;
+  mediaHoverName.hidden = false;
+}
 // Media remains transparent to drawing gestures. Detect hover geometrically,
 // including while pointer capture routes an active stroke to the viewport.
 function scheduleVideoHover() {
   if (videoHoverFrame) return;
   videoHoverFrame = requestAnimationFrame(() => {
     videoHoverFrame = 0;
+    renderMediaHoverName();
     let topCard = null;
     let topRank = -1;
     if (showMedia && pointerOnPage && (mode === 'draw' || mode === 'erase')) {
@@ -1353,7 +1398,8 @@ function scheduleVideoHover() {
     for (const [id, controller] of videoPreviews) controller.setDrawingHover(id === topCard);
   });
 }
-viewport.addEventListener('pointerleave', () => { pointerOnPage = false; scheduleVideoHover(); });
+viewport.addEventListener('pointerleave', () => { pointerOnPage = false; hideMediaHoverName(); scheduleVideoHover(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideMediaHoverName(); });
 function scheduleCameraRender() {
   if (!cameraFrame) cameraFrame = requestAnimationFrame(renderCamera);
 }
@@ -2002,6 +2048,7 @@ function moveClearThumb(x, max) {
   clearThumb.setAttribute('aria-valuenow', String(max ? Math.round(x / max * 100) : 0));
 }
 function clearBoardUI() {
+  hideMediaHoverName();
   clearStrokeTileCache();
   screenFrozen.clear(); screenFrozenLayer.replaceChildren(); lastSelectedItem=null;
   publicConnectionLayer.replaceChildren(); privateConnectionLayer.replaceChildren(); connectorVisual.replaceChildren();
@@ -2907,6 +2954,7 @@ function setupText(card, item, frame) {
   renderNoteLinks(card);
 }
 function updateCard(item) {
+  scheduleVideoHover();
   if(item.type==='text')noteGPUSceneDirty=true;else gpuSceneDirty=true;
   if(!gpuReady(item))gpuUIIds.add(item.id);else gpuUIIds.delete(item.id);
   if(item.connections?.length)gpuConnectionSources.add(item.id);else gpuConnectionSources.delete(item.id);
@@ -3006,6 +3054,8 @@ function updateCard(item) {
   if (item.status === 'ready' && item.type === 'video' && item.originalAvailable) setupOriginalDrag(item, exportButton);
 }
 function removeCard(id) {
+  if (mediaHoverName.dataset.id === id) hideMediaHoverName();
+  scheduleVideoHover();
   if (spatialAudio?.id === id) stopSpatialAudio();
   gpuSceneDirty=true;noteGPUSceneDirty=true;activeNoteCards.delete(id);if(noteHoverId===id)noteHoverId=null;
   activeMediaCards.delete(id);gpuRanks.delete(id);gpuConnectionSources.delete(id);gpuUIIds.delete(id);if(gpuHoverId===id)gpuHoverId=null;
@@ -5934,7 +5984,7 @@ window.addEventListener('keyup', event => {
   if (event.key==='Alt') { releaseDrawLaser(); inverseZoomHeld=false; inversePinnedTargets=null; updateZoomCursor(); }
   if (event.key.toLowerCase() === 'z') { zHeld = false; inverseZoomHeld=false; updateZoomCursor(); }
 });
-window.addEventListener('blur', () => { zHeld = false; inverseZoomHeld=false; inversePinnedTargets=null; releaseDrawLaser(); releaseSpacePan(); updateZoomCursor(); pointerOnPage = false; scheduleVideoHover(); });
+window.addEventListener('blur', () => { zHeld = false; inverseZoomHeld=false; inversePinnedTargets=null; releaseDrawLaser(); releaseSpacePan(); updateZoomCursor(); pointerOnPage = false; hideMediaHoverName(); scheduleVideoHover(); });
 window.addEventListener('dragenter', event => { if (!exportDragging && [...event.dataTransfer?.types || []].some(type=>['Files','text/uri-list','text/html'].includes(type))) { dragDepth++; dropHint.hidden = false; } });
 window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropHint.hidden = true; });
 window.addEventListener('dragover', event => { event.preventDefault(); });
